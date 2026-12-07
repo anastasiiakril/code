@@ -83,9 +83,9 @@ def compute_diagnostics(xi, u_full, lam, U_int, h, gamma=0.0):
 
 
 # ітераційний процес
-def solve_scf_branch(
-    xi, U_int, h, gamma, branch_n=1,
-    alpha=0.5, max_iter=500, tol_rho=1e-5, tol_res=1e-5, tol_norm=1e-7
+def solve_scf(
+    xi, U_int, h, gamma, branch_n=1,alpha=0.5,
+    max_iter=500, tol_rho=1e-9, tol_res=1e-9, tol_norm=1e-11
 ):
     N = len(xi)
     d0, e = build_tridiagonal_H0(U_int, h)
@@ -147,6 +147,16 @@ def solve_scf_branch(
             converged = True
             break
 
+    # Повна енергія та перевірка енергетичного співвідношення
+    H0_u = d0 * u_curr
+    H0_u[:-1] += e * u_curr[1:]
+    H0_u[1:] += e * u_curr[:-1]
+    
+    u_H0_u = h * np.dot(u_curr, H0_u)
+    sum_u4 = h * np.sum(u_curr ** 4)
+    E_h = u_H0_u + (gamma / 2.0) * sum_u4
+    energy_identity_err = np.abs((lam_v - E_h) - (gamma / 2.0) * sum_u4)
+    
     u_full = np.zeros(N)
     u_full[1:-1] = u_curr
 
@@ -154,8 +164,16 @@ def solve_scf_branch(
     diag["converged"] = converged
     diag["iterations"] = iter_count
 
-    return u_full, diag
-
+    return {
+            "converged": converged,
+            "iterations": iter_count,
+            "lambda": lam_v,
+            "E_h": E_h,
+            "delta_N": delta_N,
+            "R_rel": R_rel,
+            "energy_id_err": energy_identity_err,
+            "u_full": u_full,
+        }
 
 #%% ПОТЕНЦІАЛИ ДЛЯ ЛІНІЙНОЇ ЗАДАЧІ
 # нескінченно глибока прямокутна яма
@@ -174,64 +192,93 @@ def potential_double_well(xi, b, a, U_c, U_out):
     return U
 #%% ТЕСТИ
 
-
-def run_test_A(L=4.0):
-
-    print(f"Test A: linear infinite well (L = {L})")
-    
-
-    N_list = [201, 401, 801, 1601]
-    errors_cont_n1 = []
-
-    for N in N_list:
-        xi, xi_int, h = create_grid(-L / 2, L / 2, N)
-        U_int = np.zeros_like(xi_int)  
-        states = solve_linear_eigenproblem(xi, U_int, h, num_states=3)
-
-       
-        print(f"\n N = {N} (h = {h:.6f})")
-        print(f"{'n':<3} | {'lambda_num':<12} | {'error disc':<15} | {'error cont':<15}")
-        print("-" * 55)
-
-        for n in range(1, 4):
-            lam_num, _ = states[n - 1]
-            lam_disc_exact = (4.0 / (h ** 2)) * (np.sin(n * np.pi / (2.0 * (N - 1))) ** 2)
-            lam_cont_exact = (n * np.pi / L) ** 2
-
-            err_disc = np.abs(lam_num - lam_disc_exact)
-            err_cont = np.abs(lam_num - lam_cont_exact)
-
-            if n == 1:
-                errors_cont_n1.append(err_cont)
-
-            print(f"{n:<3} | {lam_num:<12.8f} | {err_disc:<15.2e} | {err_cont:<15.2e}")
-
-    print("\nOrder of convergence p = log2(err(2h) / err(h)) for n = 1:")
-    for i in range(1, len(N_list)):
-        order = np.log2(errors_cont_n1[i - 1] / errors_cont_n1[i])
-        print(f"N: {N_list[i-1]} -> {N_list[i]} | p = {order:.4f}")
-
-
-def run_test_B(L=4.0, N=401):
-    print(f"\nTest B: gamma = 0 in SCF (L = {L}, N = {N})")
-    
-
+def run_1(L=4.0, N=801):
     xi, xi_int, h = create_grid(-L / 2, L / 2, N)
-    U_int = np.zeros_like(xi_int)
+    U_int = potential_infinite_well(xi_int)  # Нескінченна яма U(x) = 0
 
-    print(f"{'n':<3} | {'Convergence':<10} | {'Iter.':<9} | {'lambda':<12} | {'delta_N':<10} | {'R_rel':<10}")
-    print("-" * 70)
+    exact_dlam = 3.0 / (2.0 * L)  # 0.375 при L = 4
+    exact_dE = 3.0 / (4.0 * L)    # 0.1875 при L = 4
+    deltas = [0.01, 0.005] # приріст параметра нелінійності
 
-    for n in [1, 2, 3]:
-        _, diag = solve_scf_branch(xi, U_int, h, gamma=0.0, branch_n=n, alpha=1.0)
-        print(
-            f"{n:<3} | {str(diag['converged']):<10} | {diag['iterations']:<9d} | "
-            f"{diag['lambda']:<12.8f} | {diag['delta_N']:<10.2e} | {diag['R_rel']:<10.2e}"
+    
+    print(f"TEST 1: Verification of CSF (infinite well L = {L}, N = {N})")
+    print(f"Theoretical derivatives at gamma = 0: d(lambda)/d(gamma) = {exact_dlam:.6f}, d(E)/d(gamma) = {exact_dE:.6f}")
+  
+
+    for delta in deltas:
+        print(f"\n     for delta = {delta}")
+        header = (
+            f"{'n':<2} | {'lam(-d)':<11} | {'lam(+d)':<11} | {'D_lam':<9} | {'|err D_lam|':<11} | "
+            f"{'E(-d)':<11} | {'E(+d)':<11} | {'D_E':<9} | {'|err D_E|':<11} | "
+            f"{'max R_rel':<9} | {'max dN':<9} | {'iter(-/+)':<9}"
         )
+        print(header)
+        print("-" * len(header))
 
+        for n in [1, 2, 3]:
+            # результати для gamma = -delta та gamma = +delta
+            res_minus = solve_scf(xi, U_int, h, gamma=-delta, branch_n=n, alpha=0.8)
+            res_plus = solve_scf(xi, U_int, h, gamma=+delta, branch_n=n, alpha=0.8)
 
-if __name__ == "__main__":
-    run_test_A(L=4.0)
-    run_test_B(L=4.0, N=401)
+            assert res_minus["converged"] and res_plus["converged"], f"МСІ не зійшовся для n={n}, delta={delta}"
+
+            # похідні за центр. різницею
+            D_lam = (res_plus["lambda"] - res_minus["lambda"]) / (2.0 * delta)
+            D_E = (res_plus["E_h"] - res_minus["E_h"]) / (2.0 * delta)
+
+            # абсолютні похибки
+            err_D_lam = np.abs(D_lam - exact_dlam)
+            err_D_E = np.abs(D_E - exact_dE)
+
+            # макс нелінійна нев'язка
+            max_res = max(res_minus["R_rel"], res_plus["R_rel"])
+            # макс похибка дискретного нормування
+            max_dN = max(res_minus["delta_N"], res_plus["delta_N"])
+            # к-сть ітерацій для обох випадків
+            iters_str = f"{res_minus['iterations']}/{res_plus['iterations']}"
+
+            print(
+                f"{n:<2} | {res_minus['lambda']:<11.7f} | {res_plus['lambda']:<11.7f} | "
+                f"{D_lam:<9.6f} | {err_D_lam:<11.2e} | "
+                f"{res_minus['E_h']:<11.7f} | {res_plus['E_h']:<11.7f} | "
+                f"{D_E:<9.6f} | {err_D_E:<11.2e} | "
+                f"{max_res:<9.2e} | {max_dN:<9.2e} | {iters_str:<9}"
+            )
+
+    # Побудова графіків lambda_n(gamma) на малому інтервалі навколо нуля
+    gamma_grid = np.linspace(-0.02, 0.02, 9)
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
+
+    for idx, n in enumerate([1, 2, 3]):
+        ax = axes[idx]
+        lam_num_list = []
+
+        # Точне дискретне значення при gamma = 0 
+        lam0_disc = (4.0 / (h ** 2)) * (np.sin(n * np.pi / (2.0 * (N - 1))) ** 2)
+
+        for g in gamma_grid:
+            res = solve_scf(xi, U_int, h, gamma=g, branch_n=n, alpha=0.8)
+            lam_num_list.append(res["lambda"] - lam0_disc)
+
+        # Аналітична лінійна поправка теорії збурень: 3 * gamma / (2 * L)
+        lam_pert_shift = exact_dlam * gamma_grid
+
+        ax.plot(gamma_grid, lam_num_list, "o-", color='blue', label=" CSF (numerical) ")
+        ax.plot(gamma_grid, lam_pert_shift, "--", color='orange', linewidth=2, label=r"Theory: $\frac{3}{2L}\gamma$")
+        ax.axhline(0, color="gray", linestyle=":", alpha=0.6)
+        ax.axvline(0, color="gray", linestyle=":", alpha=0.6)
+
+        ax.set_title(f"State n = {n} ($\\lambda_{n}^{{(0)}} \\approx {lam0_disc:.4f}$)")
+        ax.set_xlabel(r"$\gamma$")
+        ax.set_ylabel(r"$\lambda_n(\gamma) - \lambda_n^{(0)}$")
+        ax.grid(True, linestyle=":", alpha=0.6)
+        ax.legend()
+
+    plt.suptitle(f"Comparison of CSF with theory (L = {L}, N = {N})")
+    plt.tight_layout()
+    plt.show()
+
+#%%
+run_1(L=4.0, N=801)
 
 # %%
