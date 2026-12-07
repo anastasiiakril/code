@@ -1,0 +1,4 @@
+TEST 2: Continuation in gamma (Infinite well L = 2.5, N = 501)
+Branchn=1: successfully collected 401 converged points on interval [-4.0, 4.0]
+Branchn=2: successfully collected 401 converged points on interval [-4.0, 4.0]
+Branchn=3: successfully collected 401 converged points on interval [-4.0, 4.0]

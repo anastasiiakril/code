@@ -79,23 +79,31 @@ def compute_diagnostics(xi, u_full, lam, U_int, h, gamma=0.0):
         "delta_N": delta_N,
         "identity_diff": identity_diff,
         "R_rel": R_rel,
+        "IPR": sum_u4,  # Показник локалізації
     }
 
 
 # ітераційний процес
 def solve_scf(
-    xi, U_int, h, gamma, branch_n=1,alpha=0.5,
+    xi, U_int, h, gamma, branch_n=1, u_init=None, alpha=0.5,
     max_iter=500, tol_rho=1e-9, tol_res=1e-9, tol_norm=1e-11
 ):
     N = len(xi)
     d0, e = build_tridiagonal_H0(U_int, h)
 
     # Початкове наближення
-    states_lin = solve_linear_eigenproblem(xi, U_int, h, num_states=branch_n)
-    _, u_lin_full = states_lin[branch_n - 1]
-    u_prev = u_lin_full[1:-1].copy()
-    rho_k = u_prev ** 2
+    if u_init is None:
+        states_lin = solve_linear_eigenproblem(xi, U_int, h, num_states=branch_n)
+        _, u_lin_full = states_lin[branch_n - 1]
+        u_prev = u_lin_full[1:-1].copy()
+    else:
+        u_prev = u_init[1:-1].copy()
+        norm = np.sqrt(h * np.sum(u_prev ** 2))
+        if norm == 0:
+            raise ValueError("Initial vector is zero.")
+        u_prev = u_prev / norm
 
+    rho_k = u_prev ** 2
     rho_k = rho_k / (h * np.sum(rho_k))
 
     converged = False
@@ -109,7 +117,7 @@ def solve_scf(
         # ефективна головна діагональ
         d_k = d0 + gamma * rho_k
 
-        # Крок 2. Знаходження n-ї власної пари поточної лінійної матриці
+        # Знаходження n-ї власної пари поточної лінійної матриці
         _, evecs = eigh_tridiagonal(
             d_k, e, select='i', select_range=(0, branch_n - 1)
         )
@@ -165,16 +173,38 @@ def solve_scf(
     diag["iterations"] = iter_count
 
     return {
-            "converged": converged,
-            "iterations": iter_count,
-            "lambda": lam_v,
-            "E_h": E_h,
-            "delta_N": delta_N,
-            "R_rel": R_rel,
-            "energy_id_err": energy_identity_err,
-            "u_full": u_full,
-        }
+        "gamma": gamma,
+        "converged": converged,
+        "iterations": iter_count,
+        "lambda": diag["lambda"],
+        "E_h": diag["E_h"],
+        "delta_N": diag["delta_N"],
+        "R_rel": diag["R_rel"],
+        "IPR": diag["IPR"],
+        "u_full": u_full,
+    }
 
+# продовження гілки
+def continue_branch(xi, U_int, h, gamma_values, branch_n=1, alpha=0.5, max_iter=500):
+    valid_results = []
+    u_prev_converged = None
+
+    for g in gamma_values:
+        res = solve_scf(
+            xi, U_int, h, gamma=g, branch_n=branch_n,
+            u_init=u_prev_converged, alpha=alpha, max_iter=max_iter
+        )
+
+        if res["converged"]:
+            u_prev_converged = res["u_full"]  
+            valid_results.append(res)
+        else:
+            print(f"[Not converged] branch n={branch_n}, gamma={g:.4f}: "
+                  f"not reached convergence in {max_iter} iterations (R_rel={res['R_rel']:.2e}). "
+                  f"Stopping continuation in this direction.")
+            break  
+
+    return valid_results
 #%% ПОТЕНЦІАЛИ ДЛЯ ЛІНІЙНОЇ ЗАДАЧІ
 # нескінченно глибока прямокутна яма
 def potential_infinite_well(xi):
@@ -220,7 +250,7 @@ def run_1(L=4.0, N=801):
             res_minus = solve_scf(xi, U_int, h, gamma=-delta, branch_n=n, alpha=0.8)
             res_plus = solve_scf(xi, U_int, h, gamma=+delta, branch_n=n, alpha=0.8)
 
-            assert res_minus["converged"] and res_plus["converged"], f"МСІ не зійшовся для n={n}, delta={delta}"
+            assert res_minus["converged"] and res_plus["converged"], f"Did not converge for n={n}, delta={delta}"
 
             # похідні за центр. різницею
             D_lam = (res_plus["lambda"] - res_minus["lambda"]) / (2.0 * delta)
@@ -278,7 +308,92 @@ def run_1(L=4.0, N=801):
     plt.tight_layout()
     plt.show()
 
+
+
+
+def run_2(L=2.5, N=501):
+    xi, xi_int, h = create_grid(-L / 2, L / 2, N)
+    U_int = potential_infinite_well(xi_int)
+
+    # Формуємо дві гілки продовження від gamma = 0
+    gammas_pos = np.round(np.arange(0.0, 4.02, 0.02), 4)
+    gammas_neg = np.round(np.arange(-0.02, -4.02, -0.02), 4)
+
+    all_branches = {}
+
+    print(f"TEST 2: Continuation in gamma (Infinite well L = {L}, N = {N})")
+    for n in [1, 2, 3]:
+        res_pos = continue_branch(xi, U_int, h, gammas_pos, branch_n=n, alpha=0.4)
+        res_neg = continue_branch(xi, U_int, h, gammas_neg, branch_n=n, alpha=0.4)
+
+        # об'єдн. та сорт за зростанням gamma
+        combined = sorted(res_neg + res_pos, key=lambda item: item["gamma"])
+        all_branches[n] = combined
+        print(f"Branchn={n}: successfully collected {len(combined)} converged points "
+              f"on interval [{combined[0]['gamma']}, {combined[-1]['gamma']}]")
+
+    # графіки залежності lambda_n(gamma), E_n(gamma) та кількості ітерацій
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.8))
+    colors = {1: "blue", 2: "orange", 3: "green"}
+
+    for n in [1, 2, 3]:
+        data = all_branches[n]
+        g_arr = [d["gamma"] for d in data]
+        lam_arr = [d["lambda"] for d in data]
+        E_arr = [d["E_h"] for d in data]
+        iter_arr = [d["iterations"] for d in data]
+
+        axes[0].plot(g_arr, lam_arr, color=colors[n], linewidth=2, label=f"n = {n}")
+        axes[1].plot(g_arr, E_arr, color=colors[n], linewidth=2, label=f"n = {n}")
+        axes[2].plot(g_arr, iter_arr, color=colors[n], linewidth=1.5, label=f"n = {n}")
+
+    axes[0].set_title(r"Eigenvalue $\lambda_n(\gamma)$")
+    axes[0].set_xlabel(r"$\gamma$")
+    axes[0].set_ylabel(r"$\lambda_n$")
+
+    axes[1].set_title(r"Total energy $E_n(\gamma)$")
+    axes[1].set_xlabel(r"$\gamma$")
+    axes[1].set_ylabel(r"$E_n$")
+
+    axes[2].set_title("Number of iterations")
+    axes[2].set_xlabel(r"$\gamma$")
+    axes[2].set_ylabel("Iterations")
+
+    for ax in axes:
+        ax.axvline(0, color="gray", linestyle=":", alpha=0.6)
+        ax.grid(True, linestyle=":", alpha=0.6)
+        ax.legend()
+
+    plt.suptitle(f"Continuation in gamma (Infinite well L = {L})")
+    plt.tight_layout()
+    plt.show()
+
+    # Графіки профілів густини 
+    target_gammas = [-3.0, 0.0, 1.5, 3.5]
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
+    styles = {-3.0: "--", 0.0: "-", 1.5: "-.", 3.5: ":"}
+
+    for idx, n in enumerate([1, 2, 3]):
+        ax = axes[idx]
+        data_dict = {d["gamma"]: d for d in all_branches[n]}
+
+        for g_target in target_gammas:
+            if g_target in data_dict:
+                rho = data_dict[g_target]["u_full"] ** 2
+                ax.plot(xi, rho, linestyle=styles[g_target], linewidth=2, label=f"$\\gamma = {g_target}$")
+
+        ax.set_title(f"Eigenfunction density $\\rho_{n}(x) = u_{n}^2(x; \\gamma)$")
+        ax.set_xlabel(r"$x$")
+        ax.set_ylabel(r"$\rho_n(x)$")
+        ax.grid(True, linestyle=":", alpha=0.6)
+        ax.legend()
+
+    plt.suptitle(f"Density profiles in the well of width L = {L}")
+    plt.tight_layout()
+    plt.show()
+
 #%%
 run_1(L=4.0, N=801)
 
 # %%
+run_2(L=2.5, N=501)
