@@ -419,4 +419,73 @@ run_1(L=4.0, N=801)
 
 # %%
 run_2(L=2.5, N=501)
+
+#%% Коміркове усереднення потенціалу подвійної прямокутної ями
+
+def potential_double_well_cell_averaged(xi, h, b, a, U_c, U_out):
+    x_left = xi - 0.5 * h
+    x_right = xi + 0.5 * h
+
+    #довжина перетинів інтервалів
+    def overlap(a1, a2, b1, b2):
+        return np.maximum(0.0, np.minimum(a2, b2) - np.maximum(a1, b1))
+
+    # Довжина перетину кожної комірки з центральним бар'єром [-b, b]
+    len_center = overlap(x_left, x_right, -b, b)
+
+    # Довжина перетину кожної комірки із зовнішніми бар'єрами (-inf, -a] та [a, +inf)
+    len_left_out = np.maximum(0.0, np.minimum(x_right, -a) - x_left)
+    len_right_out = np.maximum(0.0, x_right - np.maximum(x_left, a))
+    len_out = len_left_out + len_right_out
+
+    # Точне середнє значення по комірці
+    return (U_c * len_center + U_out * len_out) / h
+
+
+#%% Порівняння вузлового та коміркового способів дискретизації подвійної прямокутної ями
+
+def run_3(X=8.0, a=3.0, b=0.5, U_c=4.0, U_out=20.0):
+    N_list = [201, 401, 801, 1601, 3201]
+
+    lam1_nodal, lam2_nodal = [], []
+    lam1_cell, lam2_cell = [], []
+    h_list = []
+    
+    print(f"TEST 3: Discretization of double well (X={X}, a={a}, b={b}, U_c={U_c}, U_out={U_out})")
+    header = (
+        f"{'N':<6} | {'h':<9} | "
+        f"{'lam1 (nodal)':<13} | {'lam1 (cell)':<13} | {'|diff lam1|':<11} | "
+        f"{'lam2 (nodal)':<13} | {'lam2 (cell)':<13} | {'|diff lam2|':<11}"
+    )
+    print(header)
+    print("-" * len(header))
+
+    for N in N_list:
+        xi, xi_int, h = create_grid(-X, X, N)
+        h_list.append(h)
+
+        # вузлова апроксимація
+        U_nodal = potential_double_well(xi_int, b=b, a=a, U_c=U_c, U_out=U_out)
+        states_nodal = solve_linear_eigenproblem(xi, U_nodal, h, num_states=2)
+        l1_n, l2_n = states_nodal[0][0], states_nodal[1][0]
+
+        # коміркове усереднення
+        U_cell = potential_double_well_cell_averaged(xi_int, h, b=b, a=a, U_c=U_c, U_out=U_out)
+        states_cell = solve_linear_eigenproblem(xi, U_cell, h, num_states=2)
+        l1_c, l2_c = states_cell[0][0], states_cell[1][0]
+
+        lam1_nodal.append(l1_n)
+        lam2_nodal.append(l2_n)
+        lam1_cell.append(l1_c)
+        lam2_cell.append(l2_c)
+
+        print(
+            f"{N:<6} | {h:<9.6f} | "
+            f"{l1_n:<13.8f} | {l1_c:<13.8f} | {abs(l1_n - l1_c):<11.2e} | "
+            f"{l2_n:<13.8f} | {l2_c:<13.8f} | {abs(l2_n - l2_c):<11.2e}"
+        )
+
+
+#%%
+run_3(X=8.0, a=3.0, b=0.5, U_c=4.0, U_out=20.0)
 # %%
