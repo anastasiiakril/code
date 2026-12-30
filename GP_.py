@@ -369,9 +369,17 @@ def run_2(L=2.5, N=501):
     plt.show()
 
     # Графіки профілів густини 
-    target_gammas = [-3.0, 0.0, 1.5, 3.5]
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
-    styles = {-3.0: "--", 0.0: "-", 1.5: "-.", 3.5: ":"}
+    target_gammas = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0]
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5.0))
+    styles = {
+        -3.0: ("#08306b", "--"),
+        -2.0: ("#2171b5", "-."),
+        -1.0: ("#6baed6", ":"),
+        0.0:  ("black", "-"),
+        1.0:  ("#fd8d3c", ":"),
+        2.0:  ("#e6550d", "-."),
+        3.0:  ("#a63603", "--"),
+    }
 
     for idx, n in enumerate([1, 2, 3]):
         ax = axes[idx]
@@ -380,13 +388,27 @@ def run_2(L=2.5, N=501):
         for g_target in target_gammas:
             if g_target in data_dict:
                 rho = data_dict[g_target]["u_full"] ** 2
-                ax.plot(xi, rho, linestyle=styles[g_target], linewidth=2, label=f"$\\gamma = {g_target}$")
+                color, ls = styles[g_target]
+                lw = 2.2 if g_target == 0.0 else 1.7
+                ax.plot(
+                    xi, rho,
+                    color=color, linestyle=ls, linewidth=lw,
+                    label=f"$\\gamma = {int(g_target)}$"
+                )
+        
+        #Межі ями
+        ax.axvline(-L / 2, color="red", linestyle="-", linewidth=1.8, alpha=0.8, label="Well boundaries")
+        ax.axvline(L / 2, color="red", linestyle="-", linewidth=1.8, alpha=0.8) 
+
+        ax.set_xlim(-L / 2 - 0.15, L / 2 + 0.15)
+        # Вертикальна вісь починається з 0
+        ax.set_ylim(bottom=0)
 
         ax.set_title(f"Eigenfunction density $\\rho_{n}(x) = u_{n}^2(x; \\gamma)$")
         ax.set_xlabel(r"$x$")
         ax.set_ylabel(r"$\rho_n(x)$")
         ax.grid(True, linestyle=":", alpha=0.6)
-        ax.legend()
+        ax.legend(fontsize=8.5, ncol=2, loc="upper right")
 
     plt.suptitle(f"Density profiles in the well of width L = {L}")
     plt.tight_layout()
@@ -397,3 +419,4 @@ run_1(L=4.0, N=801)
 
 # %%
 run_2(L=2.5, N=501)
+# %%
